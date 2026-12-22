@@ -151,8 +151,8 @@ if (test('findFileIssues reports debugger statements in every JavaScript and Typ
 })) passed++; else failed++;
 
 if (test('findFileIssues tells debugger statements from other uses of the word', () => {
-  const statements = ['debugger', 'debugger;\r', 'if (x) debugger;', 'else debugger;', '() => {debugger}', 'a();debugger;b();', 'case 1: debugger;', '/* why */ debugger; // here', 'debugger\rrun();', 'run()\u2028debugger\u2029run();'];
-  const mentions = [' * Attach a debugger to the process.', 'const s = "attach a debugger";', 'run(); // start the debugger', 'const o = { debugger: true };', 'chrome.debugger.attach();'];
+  const statements = ['debugger', 'debugger;\r', 'if (x) debugger;', 'else debugger;', '() => {debugger}', 'a();debugger;b();', 'case 1: debugger;', '/* why */ debugger; // here', 'debugger\rrun();', 'run()\u2028debugger\u2029run();', 'debugger<!-- comment'];
+  const mentions = [' * Attach a debugger to the process.', 'const s = "attach a debugger";', 'run(); // start the debugger', 'const o = { debugger: true };', 'chrome.debugger.attach();', 'const text = "example: debugger;";', 'const re = /; debugger;/;', '/* ; debugger; */'];
   inTempRepo(repoDir => {
     writeAndStage(repoDir, 'a.js', [...statements, ...mentions].join('\n'));
     assert.deepStrictEqual(
@@ -160,6 +160,38 @@ if (test('findFileIssues tells debugger statements from other uses of the word',
       statements.map((_, index) => index + 1)
     );
   });
+})) passed++; else failed++;
+
+if (test('findFileIssues reads `<T>` as a type in .ts files and as JSX in .tsx files', () => {
+  inTempRepo(repoDir => {
+    const source = 'const a = <T>b;\ndebugger;\nconst c = "</T>";\n';
+    writeAndStage(repoDir, 'a.ts', source);
+    writeAndStage(repoDir, 'a.tsx', source);
+    const debuggerLines = file => hook.findFileIssues(file).filter(i => i.type === 'debugger').map(i => i.line);
+    assert.deepStrictEqual(debuggerLines('a.ts'), [2]);
+    assert.deepStrictEqual(debuggerLines('a.tsx'), []);
+  });
+})) passed++; else failed++;
+
+if (test('findFileIssues still reports secrets when the debugger check fails', () => {
+  const scanner = require('../../scripts/lib/debugger-statements');
+  const hookPath = require.resolve('../../scripts/hooks/pre-bash-commit-quality');
+  const { findDebuggerLines } = scanner;
+  const cachedHook = require.cache[hookPath];
+  try {
+    scanner.findDebuggerLines = () => { throw new Error('scanner failed'); };
+    delete require.cache[hookPath];
+    const failingHook = require(hookPath);
+    inTempRepo(repoDir => {
+      writeAndStage(repoDir, 'a.js', `const key = '${'AKIA'}${'A'.repeat(16)}';\n`);
+      const { result, stderr } = captureConsoleError(() => failingHook.findFileIssues('a.js'));
+      assert.ok(result.some(i => i.type === 'secret'), 'should still report the key');
+      assert.ok(stderr.includes('scanner failed'), 'should say that the check failed');
+    });
+  } finally {
+    scanner.findDebuggerLines = findDebuggerLines;
+    require.cache[hookPath] = cachedHook;
+  }
 })) passed++; else failed++;
 
 if (test('evaluate inspects staged snapshot instead of newer working tree content', () => {

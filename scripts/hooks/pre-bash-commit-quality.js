@@ -18,6 +18,7 @@
 const { spawnSync } = require('child_process');
 const path = require('path');
 const fs = require('fs');
+const { findDebuggerLines } = require('../lib/debugger-statements');
 
 const MAX_STDIN = 1024 * 1024; // 1MB limit
 
@@ -101,10 +102,22 @@ function isPlaceholderSecret(value) {
   return false;
 }
 
-// `debugger` where a statement can start and end, so that prose, strings and
-// property names that contain the word do not match.
-// JavaScript also ends lines at \r, U+2028 and U+2029, which split('\n') leaves in place.
-const DEBUGGER_STATEMENT = /(?:^|[;{}):\r\u2028\u2029]|\*\/|\b(?:else|do)\b)\s*debugger\s*(?:[;}\r\u2028\u2029]|\/[/*]|$)/;
+/**
+ * Lines with a debugger statement, which only JavaScript and TypeScript have.
+ * A failure here is reported and must not stop the other checks, such as secrets.
+ * @param {string} filePath
+ * @param {string} content
+ * @returns {Set<number>}
+ */
+function getDebuggerLines(filePath, content) {
+  if (!/\.[jt]sx?$/.test(filePath)) return new Set();
+  try {
+    return findDebuggerLines(content, { jsx: !filePath.endsWith('.ts') });
+  } catch (error) {
+    console.error(`[Hook] Could not check ${filePath} for debugger statements: ${error.message}`);
+    return new Set();
+  }
+}
 
 /**
  * Find issues in file content
@@ -120,7 +133,7 @@ function findFileIssues(filePath) {
       return issues;
     }
     const lines = content.split('\n');
-    const hasDebuggerStatement = /\.[jt]sx?$/.test(filePath);
+    const debuggerLines = getDebuggerLines(filePath, content);
     
     lines.forEach((line, index) => {
       const lineNum = index + 1;
@@ -135,8 +148,8 @@ function findFileIssues(filePath) {
         });
       }
       
-      // Check for debugger statements, which only JavaScript and TypeScript have
-      if (hasDebuggerStatement && line.includes('debugger') && DEBUGGER_STATEMENT.test(line) && !line.trim().startsWith('//')) {
+      // Check for debugger statements
+      if (debuggerLines.has(lineNum)) {
         issues.push({
           type: 'debugger',
           message: `debugger statement at line ${lineNum}`,
